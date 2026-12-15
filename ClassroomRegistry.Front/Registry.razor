@@ -1,0 +1,300 @@
+@page "/"
+@page "/{Section}"
+@page "/auditorii/{RoomId:guid}"
+@rendermode InteractiveServer
+@inject IHttpClientFactory Clients
+
+<PageTitle>@Title — Реестр оснащения</PageTitle>
+<div class="shell">
+    <header class="masthead">
+        <div class="container header-content">
+            <a class="brand" href="/" aria-label="Реестр оснащения, главная">
+                <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true" fill="currentColor">
+                    <path d="M2 10 18 2l16 8-16 8zM2 15l14 7v12L2 27z"/>
+                    <path d="M20 22l14-7v12l-14 7z" fill="#68aa93"/>
+                </svg>
+                Реестр оснащения
+            </a>
+            <nav aria-label="Реестры">
+                <NavLink href="auditorii" class="@(Kind == "classrooms" ? "current" : "")"><Icon Name="room" />Аудитории</NavLink>
+                <NavLink href="imushchestvo"><Icon Name="asset" />Имущество</NavLink>
+                <NavLink href="programmy"><Icon Name="software" />Программы</NavLink>
+                <NavLink href="ustanovki"><Icon Name="installation" />Установки ПО</NavLink>
+            </nav>
+        </div>
+    </header>
+    <main>
+        <header class="page-head">
+            <div class="container banner">
+                <div class="heading">
+                    @if (RoomId.HasValue)
+                    {
+                        <a class="back" href="/auditorii"><Icon Name="back" /> Все аудитории</a>
+                    }
+                    <h1>@Title</h1>
+                    @if (detail is not null)
+                    {
+                        <p>@(detail.Room.Name ?? "Без названия") · @detail.Room.Capacity @Plural(detail.Room.Capacity, "место", "места", "мест")</p>
+                    }
+                    else if (!loading && !RoomId.HasValue)
+                    {
+                        <p>@Description</p>
+                    }
+                </div>
+            </div>
+        </header>
+        <div class="container workspace">
+            @if (message is not null)
+            {
+                <p class="notice @(failure ? "error" : "")" role="@(failure ? "alert" : "status")">@message</p>
+            }
+            @if (confirm is not null)
+            {
+                <section class="panel editor" aria-label="Подтверждение удаления" tabindex="-1" @ref="editor">
+                    <h2>Удалить запись?</h2>
+                    <p>@confirmLabel</p>
+                    <div class="actions">
+                        <button class="danger" type="button" disabled="@saving" @onclick="Delete">Удалить</button>
+                        <button type="button" @onclick="Cancel" disabled="@saving">Отмена</button>
+                    </div>
+                </section>
+            }
+            @if (edit is not null)
+            {
+                <section class="panel editor" aria-labelledby="editor-heading" tabindex="-1" @ref="editor">
+                    <h2 id="editor-heading">@EditorTitle</h2>
+                    <form @onsubmit="Save" @onsubmit:preventDefault>
+                        <div class="fields">
+                            @switch (edit)
+                            {
+                                case "classrooms":
+                                    <label>Корпус<input @bind="building" required maxlength="30" /></label>
+                                    <label>Номер аудитории<input @bind="number" required maxlength="20" /></label>
+                                    <label>Название<input @bind="name" maxlength="140" /></label>
+                                    <label>Учебных мест<input type="number" @bind="capacity" min="0" required /></label>
+                                    break;
+                                case "assets":
+                                    <label>Инвентарный номер<input @bind="inventoryNumber" required maxlength="50" /></label>
+                                    <label>Наименование<input @bind="name" required maxlength="140" /></label>
+                                    <label>Аудитория
+                                        <select @bind="classroom" required>
+                                            <option value="@Guid.Empty" disabled>Выберите аудиторию</option>
+                                            @foreach (var room in rooms) { <option value="@room.Id">@room.Label</option> }
+                                        </select>
+                                    </label>
+                                    <label>Категория
+                                        <select @bind="category"><option value="@AssetCategory.Equipment">Оборудование</option><option value="@AssetCategory.Furniture">Мебель</option></select>
+                                    </label>
+                                    <label>Состояние
+                                        <select @bind="condition">
+                                            <option value="@AssetCondition.Serviceable">Исправно</option>
+                                            <option value="@AssetCondition.NeedsRepair">Требует ремонта</option>
+                                            <option value="@AssetCondition.Unusable">Непригодно</option>
+                                        </select>
+                                    </label>
+                                    break;
+                                case "software":
+                                    <label>Название программы<input @bind="name" required maxlength="140" /></label>
+                                    <label>Версия<input @bind="version" required maxlength="50" /></label>
+                                    <label>Издатель<input @bind="publisher" maxlength="140" /></label>
+                                    break;
+                                case "installations":
+                                    <label>Аудитория
+                                        <select @bind="classroom" disabled="@(editPath is not null)" required>
+                                            <option value="@Guid.Empty" disabled>Выберите аудиторию</option>
+                                            @foreach (var room in rooms) { <option value="@room.Id">@room.Label</option> }
+                                        </select>
+                                    </label>
+                                    <label>Версия программы
+                                        <select @bind="software" disabled="@(editPath is not null)" required>
+                                            <option value="@Guid.Empty" disabled>Выберите программу</option>
+                                            @foreach (var program in programs) { <option value="@program.Id">@program.Name · @program.Version</option> }
+                                        </select>
+                                    </label>
+                                    <label>Дата регистрации<input type="date" @bind="installedOn" required /></label>
+                                    break;
+                            }
+                        </div>
+                        <div class="actions">
+                            <button class="primary" type="submit" disabled="@saving">Сохранить</button>
+                            <button type="button" @onclick="Cancel" disabled="@saving">Отмена</button>
+                        </div>
+                    </form>
+                </section>
+            }
+
+            @if (loading)
+            {
+                <p role="status">Загрузка реестра…</p>
+            }
+            else if (RoomId.HasValue)
+            {
+                @if (detail is not null)
+                {
+                    <div class="room-summary">
+                        <span>Имущество: <strong>@detail.Room.AssetCount</strong></span>
+                        <span>Установки ПО: <strong>@detail.Room.InstallationCount</strong></span>
+                        <button type="button" @onclick='() => EditRecord("classrooms", detail.Room.Id.ToString())'>Изменить аудиторию</button>
+                    </div>
+                    <section class="panel">
+                        <div class="panel-head"><h2>Имущество</h2><button type="button" @onclick='() => Begin("assets")'>Добавить имущество</button></div>
+                        @AssetTable(detail.Assets, false)
+                    </section>
+                    <section class="panel">
+                        <div class="panel-head"><h2>Установки ПО</h2><button type="button" @onclick='() => Begin("installations")'>Добавить установку</button></div>
+                        @InstallationTable(detail.Installations, false)
+                    </section>
+                }
+            }
+            else
+            {
+                <div class="toolbar">
+                    <label class="search">
+                        <Icon Name="search" />
+                        <span class="visually-hidden">Поиск по реестру</span>
+                        <input type="search" @bind="search" @bind:event="oninput" placeholder="@SearchLabel" />
+                    </label>
+                    @if (Kind == "classrooms")
+                    {
+                        <label class="building-filter">
+                            <Icon Name="building" />
+                            <select @bind="buildingFilter" aria-label="Фильтр по корпусу">
+                                <option value="">Все корпуса</option>
+                                @foreach (var value in Buildings)
+                                {
+                                    <option value="@value">Корпус @value</option>
+                                }
+                            </select>
+                            <Icon Name="down" />
+                        </label>
+                    }
+                    <button class="primary new" type="button" disabled="@saving" @onclick="() => Begin(Kind)">
+                        <Icon Name="plus" /> @NewLabel
+                    </button>
+                </div>
+                @if (search.Length > 0 || buildingFilter.Length > 0)
+                {
+                    <p class="results" role="status">Найдено @FilteredCount из @Total</p>
+                }
+                @switch (Kind)
+                {
+                    case "classrooms":
+                        @if (FilteredRooms.Count == 0) { <p class="empty">Аудитории не найдены.</p> }
+                        else
+                        {
+                            <div class="table-wrap">
+                                <table class="rooms">
+                                    <thead>
+                                        <tr>
+                                            <th>Аудитория</th>
+                                            <th class="num"><Icon Name="seat" />Места</th>
+                                            <th class="num"><Icon Name="asset" />Имущество</th>
+                                            <th class="num"><Icon Name="installation" />Установки ПО</th>
+                                            <th><span class="visually-hidden">Действия</span></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var row in FilteredRooms)
+                                        {
+                                            <tr @key="row.Id">
+                                                <td>
+                                                    <a class="room-link" href="@($"auditorii/{row.Id}")">
+                                                        <span class="room-sign"><Icon Name="room" /></span>
+                                                        <span><strong>@row.Label</strong><small>@(row.Name ?? "Без названия")</small></span>
+                                                    </a>
+                                                </td>
+                                                <td class="num" data-label="Места">@row.Capacity</td>
+                                                <td class="num" data-label="Имущество">@row.AssetCount</td>
+                                                <td class="num" data-label="Установки">@row.InstallationCount</td>
+                                                <td>
+                                                    <div class="room-tools">
+                                                        @RowActions("classrooms", row.Id.ToString(), row.Label)
+                                                        <a href="@($"auditorii/{row.Id}")" aria-label="@($"Открыть {row.Label}")"><Icon Name="next" /></a>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        break;
+                    case "assets":
+                        @AssetTable(FilteredAssets, true)
+                        break;
+                    case "software":
+                        @if (FilteredPrograms.Count == 0) { <p class="empty">Программы не найдены.</p> }
+                        else
+                        {
+                            <div class="table-wrap">
+                                <table>
+                                    <thead><tr><th>Программа</th><th>Версия</th><th>Издатель</th><th class="num">Установки</th><th><span class="visually-hidden">Действия</span></th></tr></thead>
+                                    <tbody>
+                                        @foreach (var row in FilteredPrograms)
+                                        {
+                                            <tr @key="row.Id"><td><strong>@row.Name</strong></td><td data-label="Версия">@row.Version</td><td data-label="Издатель">@(row.Publisher ?? "—")</td><td class="num" data-label="Установки">@row.InstallationCount</td><td>@RowActions("software", row.Id.ToString(), $"{row.Name} {row.Version}")</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        break;
+                    case "installations":
+                        @InstallationTable(FilteredInstallations, true)
+                        break;
+                }
+            }
+        </div>
+    </main>
+</div>
+
+@code {
+    private RenderFragment RowActions(string kind, string id, string label) => @<div class="row-actions">
+        <button type="button" class="link-button" aria-label="@($"Изменить: {label}")" @onclick="() => EditRecord(kind, id)" title="Изменить" disabled="@saving"><Icon Name="edit" /></button>
+        <button type="button" class="link-button secondary" aria-label="@($"Удалить: {label}")" @onclick="() => AskDelete(kind, id, label)" title="Удалить" disabled="@saving"><Icon Name="delete" /></button>
+    </div>;
+
+    private RenderFragment AssetTable(List<AssetRow> rows, bool showRoom) => @<div class="table-wrap">
+        @if (rows.Count == 0) { <p class="empty">Имущество не найдено.</p> }
+        else
+        {
+            <table>
+                <thead><tr><th>Имущество</th><th>Категория</th>@if (showRoom) { <th>Аудитория</th> }<th>Состояние</th><th><span class="visually-hidden">Действия</span></th></tr></thead>
+                <tbody>
+                    @foreach (var row in rows)
+                    {
+                        <tr @key="row.Id">
+                            <td><strong>@row.Name</strong><small>@row.InventoryNumber</small></td>
+                            <td data-label="Категория">@CategoryLabel(row.Category)</td>
+                            @if (showRoom) { <td data-label="Аудитория"><a href="@($"auditorii/{row.ClassroomId}")">@row.ClassroomLabel</a></td> }
+                            <td data-label="Состояние"><span class="condition @ConditionClass(row.Condition)">@ConditionLabel(row.Condition)</span></td>
+                            <td>@RowActions("assets", row.Id.ToString(), row.InventoryNumber)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>;
+
+    private RenderFragment InstallationTable(List<InstallationRow> rows, bool showRoom) => @<div class="table-wrap">
+        @if (rows.Count == 0) { <p class="empty">Установки не найдены.</p> }
+        else
+        {
+            <table>
+                <thead><tr><th>Программа</th><th>Версия</th>@if (showRoom) { <th>Аудитория</th> }<th>Дата регистрации</th><th><span class="visually-hidden">Действия</span></th></tr></thead>
+                <tbody>
+                    @foreach (var row in rows)
+                    {
+                        <tr @key="(row.ClassroomId, row.SoftwareId)">
+                            <td><strong>@row.SoftwareName</strong></td><td data-label="Версия">@row.Version</td>
+                            @if (showRoom) { <td data-label="Аудитория"><a href="@($"auditorii/{row.ClassroomId}")">@row.ClassroomLabel</a></td> }
+                            <td data-label="Дата">@row.InstalledOn.ToString("dd.MM.yyyy")</td>
+                            <td>@RowActions("installations", $"{row.ClassroomId}/{row.SoftwareId}", $"{row.SoftwareName} {row.Version} · {row.ClassroomLabel}")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>;
+}
+
